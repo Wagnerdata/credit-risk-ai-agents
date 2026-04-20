@@ -3,20 +3,27 @@ import requests
 import pandas as pd
 from dotenv import load_dotenv
 
-from crewai import Agent, Task, Crew, Process
+from crewai import LLM, Agent, Task, Crew, Process
 from crewai.tools import tool
 
-# Cargar variables de entorno desde .env
 load_dotenv()
 
-# URL de la API FastAPI (asegúrate de lanzar api_pd.py con uvicorn)
-API_URL = "http://localhost:8000/calcular_pd"
+_base_url = os.getenv("API_URL", "http://localhost:8001")
+API_URL = f"{_base_url}/calcular_pd"
 
-ruta_base = os.path.dirname(__file__)
-ruta_datos = os.path.join(ruta_base, "datos")
-estados_financieros_validacion = pd.read_csv(
-    os.path.join(ruta_datos, "estados_financieros_validacion.csv")
+DATA_DIR = os.getenv("DATA_DIR", os.path.join(os.path.dirname(__file__), "datos"))
+
+llm = LLM(
+    model="claude-opus-4-7",
+    api_key=os.getenv("ANTHROPIC_API_KEY"),
 )
+
+try:
+    estados_financieros_validacion = pd.read_csv(
+        os.path.join(DATA_DIR, "estados_financieros_validacion.csv")
+    )
+except FileNotFoundError:
+    estados_financieros_validacion = pd.DataFrame()
 
 
 @tool("Modelo de PD para empresa")
@@ -130,6 +137,7 @@ def construir_equipo():
             "del modelo de probabilidad de default para pymes."
         ),
         tools=[herramienta_modelo_pd],
+        llm=llm,
         verbose=True,
     )
 
@@ -141,6 +149,7 @@ def construir_equipo():
             "apalancamiento, rentabilidad y cobertura de intereses."
         ),
         tools=[herramienta_analisis_financiero],
+        llm=llm,
         verbose=True,
     )
 
@@ -154,6 +163,7 @@ def construir_equipo():
             "Eres un responsable senior de riesgos bancarios que sintetiza información cuantitativa "
             "y cualitativa para apoyar decisiones de crédito a pymes."
         ),
+        llm=llm,
         verbose=True,
     )
 

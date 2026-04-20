@@ -8,19 +8,24 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 ruta_base = os.path.dirname(__file__)
-ruta_datos = os.path.join(ruta_base, "datos")
-ruta_artefactos = os.path.join(ruta_base, "artefactos")
+MODELS_DIR = os.getenv("MODELS_DIR", os.path.join(ruta_base, "artefactos"))
+DATA_DIR   = os.getenv("DATA_DIR",   os.path.join(ruta_base, "datos"))
 
-with open(os.path.join(ruta_artefactos, "modelo_pd.pkl"), "rb") as f:
+with open(os.path.join(MODELS_DIR, "modelo_pd.pkl"), "rb") as f:
     artefacto = pickle.load(f)
 
 modelo = artefacto["modelo"]
 escalador = artefacto["escalador"]
 columnas_caracteristicas = artefacto["columnas_caracteristicas"]
 
-df_validacion = pd.read_csv(os.path.join(ruta_datos, "pd_validacion.csv"))
+df_validacion = pd.read_csv(os.path.join(DATA_DIR, "pd_validacion.csv"))
 
 app = FastAPI(title="API Demo Probabilidad de Default PYMEs")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
 
 
 class SolicitudPD(BaseModel):

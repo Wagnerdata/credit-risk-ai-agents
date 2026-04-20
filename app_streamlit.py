@@ -2,12 +2,14 @@
 Credit Risk AI Dashboard
 Streamlit interface for SME default probability prediction + AI agent analysis.
 """
+import os
+
 import streamlit as st
 import requests
 import pandas as pd
 import plotly.graph_objects as go
 
-API_URL = "http://localhost:8000"
+API_URL = os.getenv("API_URL", "http://localhost:8001")
 
 st.set_page_config(
     page_title="Credit Risk AI System",
@@ -102,7 +104,7 @@ if analyze_btn:
                 st.markdown(report)
             except ImportError:
                 st.warning("⚠️ AI agents require an API key in `.env` file.")
-                st.code("OPENAI_API_KEY=sk-...", language="bash")
+                st.code("ANTHROPIC_API_KEY=sk-ant-...", language="bash")
             except Exception as e:
                 st.error(f"Agent error: {e}")
 
