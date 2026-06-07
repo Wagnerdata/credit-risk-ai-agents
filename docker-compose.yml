@@ -1,12 +1,23 @@
 version: "3.9"
 
+# Shared env for the LangGraph stack (Anthropic + LangSmith)
+x-llm-env: &llm_env
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-4-7}
+  LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+  LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-credit-risk-v2}
+  LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2:-true}
+  LANGSMITH_PROMPT_NAME: ${LANGSMITH_PROMPT_NAME:-credit-risk-orchestrator}
+  PROMPT_VERSION: ${PROMPT_VERSION:-v2}
+  HITL_PD_THRESHOLD: ${HITL_PD_THRESHOLD:-0.05}
+
 services:
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "6380:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -25,11 +36,13 @@ services:
       - "8001:8001"
     env_file: .env
     environment:
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
-      - MODELS_DIR=/app/models
-      - DATA_DIR=/app/datos
+      <<: *llm_env
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      MODELS_DIR: /app/models
+      DATA_DIR: /app/datos
+      API_URL: http://api:8001
     volumes:
-      - models_data:/app/models
+      - ./artefactos:/app/models
       - ./datos:/app/datos:ro
     command: uvicorn api_pd:app --host 0.0.0.0 --port 8001 --workers 2
     healthcheck:
@@ -43,6 +56,7 @@ services:
         condition: service_healthy
 
   dashboard:
+    # Legacy customer-facing dashboard (single-company analysis)
     build:
       context: .
       dockerfile: Dockerfile
@@ -51,8 +65,10 @@ services:
       - "8502:8502"
     env_file: .env
     environment:
-      - API_URL=http://api:8001
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      <<: *llm_env
+      API_URL: http://api:8001
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      DATA_DIR: /app/datos
     volumes:
       - ./datos:/app/datos:ro
     command: >
@@ -62,6 +78,38 @@ services:
       --server.headless true
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8502/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    depends_on:
+      api:
+        condition: service_healthy
+
+  ops:
+    # Ops console — HITL queue, evals, prompts, drift (AI Engineer / ML Ops profile)
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8503:8503"
+    env_file: .env
+    environment:
+      <<: *llm_env
+      API_URL: http://api:8001
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      DATA_DIR: /app/datos
+    volumes:
+      - ./datos:/app/datos:ro
+      - ./prompts:/app/prompts:ro
+    command: >
+      streamlit run streamlit_ops.py
+      --server.port 8503
+      --server.address 0.0.0.0
+      --server.headless true
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8503/_stcore/health"]
       interval: 30s
       timeout: 10s
       retries: 3

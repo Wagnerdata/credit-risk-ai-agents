@@ -1,0 +1,131 @@
+name: Eval Gate
+
+on:
+  pull_request:
+    paths:
+      - "prompts/**"
+      - "graph/nodes.py"
+      - "graph/state.py"
+      - "eval/judge.py"
+      - "eval/golden_cases.jsonl"
+      - "eval/run_suite.py"
+
+# Cancel superseded runs on the same PR
+concurrency:
+  group: eval-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval-gate:
+    name: Run golden eval (Claude Haiku as judge)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL || 'claude-opus-4-7' }}
+      JUDGE_MODEL: ${{ vars.JUDGE_MODEL || 'claude-haiku-4-5-20251001' }}
+      EVAL_GATE_THRESHOLD: ${{ vars.EVAL_GATE_THRESHOLD || '0.75' }}
+      LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+      LANGSMITH_PROJECT: credit-risk-eval-ci
+      LANGCHAIN_TRACING_V2: "true"
+
+    steps:
+      - name: Check out PR
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify ANTHROPIC_API_KEY is configured
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::ANTHROPIC_API_KEY secret is not set. Add it under Settings → Secrets → Actions."
+            exit 1
+          fi
+
+      - name: Run eval suite with gate
+        id: eval
+        run: |
+          set +e
+          python -m eval.run_suite --gate --no-report > eval_output.txt 2>&1
+          STATUS=$?
+          cat eval_output.txt
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          exit 0  # never fail the step; we decide below from STATUS
+
+      - name: Run eval suite (produce report artifact)
+        run: |
+          python -m eval.run_suite > /dev/null 2>&1 || true
+          ls eval/reports/ || true
+
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-reports
+          path: eval/reports/
+          if-no-files-found: ignore
+
+      - name: Build PR comment body
+        if: always()
+        id: comment_body
+        run: |
+          {
+            echo "## 🧪 Eval Gate Result"
+            echo
+            REPORT=$(ls -t eval/reports/*.json 2>/dev/null | head -n 1)
+            if [ -n "$REPORT" ]; then
+              python - <<PY
+          import json, os
+          r = json.load(open("$REPORT"))
+          th = float(os.environ.get("EVAL_GATE_THRESHOLD", "0.75"))
+          passed = r["aggregate_mean"] >= th
+          print(f"- **Prompt version**: \`{r['prompt_version']}\`")
+          print(f"- **Judge**: \`{r['judge_model']}\`")
+          print(f"- **Cases**: {r['scored']}/{r['cases']}")
+          print(f"- **Aggregate score**: **{r['aggregate_mean']:.3f}** (threshold {th:.2f}) → {'✅ PASS' if passed else '❌ FAIL'}")
+          print(f"- **Decision accuracy**: {r['decision_accuracy']*100:.1f}%")
+          print()
+          print("| Dimension | Mean |")
+          print("|---|---|")
+          for dim in ("faithfulness", "coherence", "red_flag_quality", "schema_compliance"):
+              vals = [c["score"][dim] for c in r["per_case"]]
+              print(f"| {dim} | {sum(vals)/max(len(vals),1):.3f} |")
+          fails = [c for c in r["per_case"] if not c["decision_match"]]
+          if fails:
+              print()
+              print(f"<details><summary>{len(fails)} cases where decision did not match expected</summary>")
+              print()
+              for f in fails[:10]:
+                  print(f"- \`{f['case_id']}\`: expected `{f['expected_decision']}`, got `{f['actual_recommendation']}`")
+              print()
+              print("</details>")
+          PY
+            else
+              echo "No report produced."
+            fi
+          } > comment.md
+          cat comment.md
+
+      - name: Comment on PR
+        if: always()
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: eval-gate
+          path: comment.md
+
+      - name: Enforce gate
+        if: steps.eval.outputs.status != '0'
+        run: |
+          echo "::error::Eval gate failed — aggregate score below threshold"
+          exit 1

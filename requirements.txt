@@ -7,10 +7,21 @@ pydantic==2.10.3
 scikit-learn==1.5.2
 pandas==2.2.3
 numpy==1.26.4
+scipy==1.14.1
 
-# AI Agents — requires ANTHROPIC_API_KEY
+# AI Agents (legacy CrewAI kept for backwards-compat; new flow uses LangGraph)
 crewai>=0.60.0,<1.0.0
-anthropic>=0.36.0
+anthropic>=0.40.0
+
+# LangGraph stack — stateful agentic workflow + HITL
+langgraph>=0.2.50
+langgraph-checkpoint-redis>=0.0.5
+langchain-anthropic>=0.3.0
+langchain-core>=0.3.0
+langsmith>=0.2.0
+
+# MCP server — exposes credit-risk tools to Claude Desktop / Cursor / any MCP client
+mcp>=1.0.0
 
 # Dashboard
 streamlit==1.41.0
